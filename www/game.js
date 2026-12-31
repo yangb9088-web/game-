@@ -118,6 +118,7 @@
     pauseScreen: document.getElementById("pause-screen"),
     endScreen: document.getElementById("end-screen"),
     bossStrobe: document.getElementById("boss-strobe"),
+    lowHpVignette: document.getElementById("low-hp-vignette"),
     btnStart: document.getElementById("btn-start"),
     btnInstall: document.getElementById("btn-install"),
     btnFullscreen: document.getElementById("btn-fullscreen"),
@@ -136,10 +137,16 @@
     btnResume: document.getElementById("btn-resume"),
     btnShakeToggle: document.getElementById("btn-shake-toggle"),
     shakeState: document.getElementById("shake-state"),
+    btnBgmToggle: document.getElementById("btn-bgm-toggle"),
+    bgmState: document.getElementById("bgm-state"),
+    btnDmgNumToggle: document.getElementById("btn-dmgnum-toggle"),
+    dmgNumState: document.getElementById("dmgnum-state"),
     btnPauseRestart: document.getElementById("btn-pause-restart"),
     btnPauseMenu: document.getElementById("btn-pause-menu"),
     btnRestart: document.getElementById("btn-restart"),
+    btnShareScore: document.getElementById("btn-share-score"),
     btnEndMenu: document.getElementById("btn-end-menu"),
+    endGrade: document.getElementById("end-grade"),
     btnEndless: document.getElementById("btn-endless"),
     modeChips: Array.from(document.querySelectorAll(".mode-chip")),
     roleSelector: document.getElementById("role-selector"),
@@ -156,6 +163,14 @@
     btnOpenArchive: document.getElementById("btn-open-archive"),
     btnCloseArchive: document.getElementById("btn-close-archive"),
     menuArchiveMeta: document.getElementById("menu-archive-meta"),
+    shopScreen: document.getElementById("shop-screen"),
+    btnOpenShop: document.getElementById("btn-open-shop"),
+    btnCloseShop: document.getElementById("btn-close-shop"),
+    btnResetTalents: document.getElementById("btn-reset-talents"),
+    shopCoins: document.getElementById("shop-coins"),
+    shopGrid: document.getElementById("shop-grid"),
+    shopDot: document.getElementById("shop-dot"),
+    menuShopMeta: document.getElementById("menu-shop-meta"),
     detailPortrait: document.getElementById("detail-portrait"),
     detailRoleName: document.getElementById("detail-role-name"),
     detailRoleStatus: document.getElementById("detail-role-status"),
@@ -602,8 +617,19 @@
 
   let selectedRole = "clerk";
   let shakeEnabled = true;
+  let showDamageNums = true;
   let runRewarded = false;
   let runBossKills = 0;
+
+  // ====== 黑市考勤处：6 大永久天赋（每项 5 级，支持随时全额重置） ======
+  const TALENTS = [
+    { id: "hp", name: "防弹工牌", icon: "🪪", desc: "每级开局最大生命 +1", costs: [80, 160, 280, 460, 720] },
+    { id: "dmg", name: "走私重弹", icon: "🔫", desc: "每级基础伤害 +10%", costs: [90, 180, 320, 520, 800] },
+    { id: "spd", name: "红牛鞋垫", icon: "👟", desc: "每级移速 +6%", costs: [70, 140, 240, 400, 620] },
+    { id: "crit", name: "黑眼直觉", icon: "👁️", desc: "每级暴击率 +4%", costs: [80, 160, 280, 460, 720] },
+    { id: "xp", name: "加薪磁贴", icon: "🧲", desc: "每级经验获取 +12%", costs: [75, 150, 260, 430, 680] },
+    { id: "reroll", name: "公关经费", icon: "💼", desc: "每级开局免费刷新 +1", costs: [100, 200, 360, 560, 880] },
+  ];
 
   let meta = loadMeta();
 
@@ -616,7 +642,7 @@
   ];
 
   function loadMeta() {
-    const def = { coins: 0, unlocked: ["clerk", "guard", "coder"], bossClears: 0, totalRuns: 0, lifetimeKills: 0, bestCombo: 0, bestKillsRun: 0, achBonusClaimed: [] };
+    const def = { coins: 0, unlocked: ["clerk", "guard", "coder"], bossClears: 0, totalRuns: 0, lifetimeKills: 0, bestCombo: 0, bestKillsRun: 0, achBonusClaimed: [], talents: {} };
     try {
       const raw = localStorage.getItem(META_KEY);
       if (!raw) return def;
@@ -630,21 +656,92 @@
         bestCombo: Number(parsed.bestCombo) || 0,
         bestKillsRun: Number(parsed.bestKillsRun) || 0,
         achBonusClaimed: Array.isArray(parsed.achBonusClaimed) ? parsed.achBonusClaimed : [],
+        talents: parsed.talents && typeof parsed.talents === "object" ? parsed.talents : {},
       };
     } catch (_) {
       return def;
     }
   }
 
+  function totalTalentLevels() {
+    return TALENTS.reduce((s, t) => s + Math.min(t.costs.length, Number(meta.talents[t.id]) || 0), 0);
+  }
+
+  function canAffordAnyTalent() {
+    return TALENTS.some((t) => {
+      const lv = Number(meta.talents[t.id]) || 0;
+      return lv < t.costs.length && meta.coins >= t.costs[lv];
+    });
+  }
+
   function saveMeta() {
     try { localStorage.setItem(META_KEY, JSON.stringify(meta)); } catch (_) {}
     if (ui.metaCoins) ui.metaCoins.textContent = String(meta.coins);
+    if (ui.shopCoins) ui.shopCoins.textContent = String(meta.coins);
     if (ui.metaUnlocked) ui.metaUnlocked.textContent = `${meta.unlocked.length} / ${Object.keys(ROLES).length}`;
     if (ui.menuLoadoutMeta) ui.menuLoadoutMeta.textContent = `${meta.unlocked.length} / ${Object.keys(ROLES).length}`;
     if (ui.menuArchiveMeta) {
       const doneCount = ACHIEVEMENTS.filter((a) => a.check(meta)).length;
       ui.menuArchiveMeta.textContent = `${doneCount} / ${ACHIEVEMENTS.length}`;
     }
+    if (ui.menuShopMeta) {
+      ui.menuShopMeta.textContent = `${totalTalentLevels()} / ${TALENTS.length * 5}`;
+    }
+    if (ui.shopDot) ui.shopDot.hidden = !canAffordAnyTalent();
+  }
+
+  function renderShop() {
+    if (!ui.shopGrid) return;
+    if (ui.shopCoins) ui.shopCoins.textContent = String(meta.coins);
+    ui.shopGrid.innerHTML = "";
+    TALENTS.forEach((t) => {
+      const lv = Math.min(t.costs.length, Number(meta.talents[t.id]) || 0);
+      const maxed = lv >= t.costs.length;
+      const cost = maxed ? 0 : t.costs[lv];
+      const card = document.createElement("div");
+      card.className = `talent-card${maxed ? " maxed" : ""}`;
+      const pips = Array.from({ length: t.costs.length }, (_, i) => `<span class="talent-pip${i < lv ? " on" : ""}"></span>`).join("");
+      card.innerHTML = `
+        <div class="talent-head">
+          <span class="talent-icon">${t.icon}</span>
+          <span class="talent-lv">${maxed ? "已满级" : `Lv.${lv} / ${t.costs.length}`}</span>
+        </div>
+        <div class="talent-name">${t.name}</div>
+        <div class="talent-desc">${t.desc}</div>
+        <div class="talent-pips">${pips}</div>
+      `;
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "talent-buy";
+      btn.disabled = maxed || meta.coins < cost;
+      btn.textContent = maxed ? "已拉满" : `🪙 ${cost} 升级`;
+      btn.addEventListener("click", () => {
+        if (maxed || meta.coins < cost) return;
+        meta.coins -= cost;
+        meta.talents[t.id] = lv + 1;
+        saveMeta();
+        Audio.init();
+        Audio.playLevelUp();
+        renderShop();
+      });
+      card.appendChild(btn);
+      ui.shopGrid.appendChild(card);
+    });
+  }
+
+  function resetAllTalents() {
+    let refund = 0;
+    TALENTS.forEach((t) => {
+      const lv = Math.min(t.costs.length, Number(meta.talents[t.id]) || 0);
+      for (let i = 0; i < lv; i++) refund += t.costs[i];
+    });
+    if (refund <= 0) return;
+    meta.coins += refund;
+    meta.talents = {};
+    saveMeta();
+    Audio.init();
+    Audio.playCardPick();
+    renderShop();
   }
 
   function isRoleUnlocked(id) {
@@ -973,7 +1070,7 @@
   function syncTouchChrome() {
     document.body.classList.toggle("touch-mode", touchMode);
     if (ui.touchControls) ui.touchControls.hidden = !(touchMode && gameState === "playing");
-    if (ui.btnPause) ui.btnPause.hidden = !(touchMode && gameState === "playing");
+    if (ui.btnPause) ui.btnPause.hidden = gameState !== "playing";
     syncOrientationLock();
   }
 
@@ -1798,6 +1895,12 @@
   // ====== 开始/重置游戏 ======
   function createPlayer() {
     const role = ROLES[selectedRole] || ROLES.clerk;
+    const tal = meta.talents || {};
+    const tHp = Math.min(5, Number(tal.hp) || 0);
+    const tDmg = Math.min(5, Number(tal.dmg) || 0);
+    const tSpd = Math.min(5, Number(tal.spd) || 0);
+    const tCrit = Math.min(5, Number(tal.crit) || 0);
+    const tXp = Math.min(5, Number(tal.xp) || 0);
     return {
       roleId: selectedRole,
       role,
@@ -1807,15 +1910,15 @@
       vy: 0,
       r: 17,
       aimAngle: -Math.PI / 2,
-      hp: role.hp,
-      maxHp: role.hp,
+      hp: role.hp + tHp,
+      maxHp: role.hp + tHp,
       invuln: 0,
       flash: 0,
       frenzyTimer: 0,
-      moveSpeed: role.moveSpeed,
+      moveSpeed: Math.round(role.moveSpeed * (1 + tSpd * 0.06)),
       // 武器叠加属性
       guns: role.gunsStart || 1,
-      damage: role.damage,
+      damage: role.damage * (1 + tDmg * 0.1),
       fireRate: role.fireRate, // 每秒射击次数
       fireCd: 0,
       pellets: role.pellets,
@@ -1825,7 +1928,7 @@
       pierce: 0,
       bounces: role.bouncesStart || 0,
       knockback: role.knockback,
-      critChance: role.critStart || 0.16,
+      critChance: Math.min(0.95, (role.critStart || 0.16) + tCrit * 0.04),
       critMult: 2.0,
       gibBoomLevel: role.gibBoomStart || 0,
       poisonLevel: 0,
@@ -1836,6 +1939,7 @@
       elements: { metal: 0, wood: 0, water: 0, fire: 0, earth: 0 },
       weapons: { blades: 0, vines: 0, chain: 0, meteor: 0, spikes: 0 },
       weaponCds: { vines: 0.4, chain: 0.5, meteor: 0.9, spikes: 0.7 },
+      vineHits: 0,
       synCritBoom: false,
       synFrostPoison: false,
       synBurnPoison: false,
@@ -1843,7 +1947,7 @@
       // 续航与工具
       xp: 0,
       xpNeed: 42,
-      xpMult: role.xpMultStart || 1.0,
+      xpMult: (role.xpMultStart || 1.0) * (1 + tXp * 0.12),
       level: 1,
       pickupRadius: 145,
       lifestealLevel: 0,
@@ -1918,7 +2022,7 @@
     combo = 0;
     comboTimer = 0;
     maxCombo = 0;
-    rerolls = 2;
+    rerolls = 2 + Math.min(5, Number((meta.talents || {}).reroll) || 0);
     pendingDrafts = 0;
     bossDefeatedOnce = false;
     const mode = MODES[selectedMode] || MODES.campaign;
@@ -1951,6 +2055,7 @@
     ui.bossHud.hidden = true;
     ui.bannerToast.hidden = true;
     ui.bossStrobe.classList.remove("active");
+    if (ui.lowHpVignette) ui.lowHpVignette.classList.remove("active");
     autoPausedForPortrait = false;
     saveBest();
     renderRoleMenu();
@@ -1962,14 +2067,16 @@
     ui.titleScreen.classList.toggle("active", state === "title");
     if (ui.loadoutScreen) ui.loadoutScreen.classList.toggle("active", state === "loadout");
     if (ui.archiveScreen) ui.archiveScreen.classList.toggle("active", state === "archive");
+    if (ui.shopScreen) ui.shopScreen.classList.toggle("active", state === "shop");
     ui.upgradeScreen.classList.toggle("active", state === "upgrade");
     ui.pauseScreen.classList.toggle("active", state === "pause");
     ui.endScreen.classList.toggle("active", state === "gameover" || state === "victory");
-    ui.hud.hidden = state === "title" || state === "loadout" || state === "archive";
+    ui.hud.hidden = state === "title" || state === "loadout" || state === "archive" || state === "shop";
     const bossAlive = enemies.some((e) => e.type === "boss");
     ui.bossStrobe.classList.toggle("active", state === "playing" && bossAlive);
+    if (ui.lowHpVignette && state !== "playing") ui.lowHpVignette.classList.remove("active");
 
-    if (state === "title" || state === "loadout" || state === "archive") Audio.setMode("title");
+    if (state === "title" || state === "loadout" || state === "archive" || state === "shop") Audio.setMode("title");
     else if (state === "pause" || state === "upgrade") Audio.setMode("pause");
     else if (state === "playing") Audio.setMode(bossAlive ? "boss" : "combat", wave);
     moveStick.active = false; moveStick.id = null; moveStick.dx = 0; moveStick.dy = 0;
@@ -2192,7 +2299,11 @@
       hasteTimer: 0,
       dizzy: 0,
     });
-    shockwaves.push({ x: pos.x, y: pos.y, r: 20, maxR: 260, color: "#ff3138", life: 0.55, maxLife: 0.55 });
+    shockwaves.push({ x: pos.x, y: pos.y, r: 20, maxR: 320, color: "#ff3138", life: 0.65, maxLife: 0.65 });
+    slowmo = 0.52;
+    addShake(0.45, 0, 0);
+    Audio.playBossBell();
+    showBanner("总监降临", "跪下加班 · 处决黑山羊", 2.2);
     ui.bossHud.hidden = false;
     ui.bossPhase.textContent = "一阶段";
     ui.bossStrobe.classList.add("active");
@@ -2257,6 +2368,7 @@
   }
 
   function spawnFloatText(x, y, text, color, scale = 1) {
+    if (!showDamageNums && /^[\d!]+$/.test(String(text))) return;
     if (floatTexts.length > 36) floatTexts.shift();
     floatTexts.push({
       x: x + rand(-12, 12),
@@ -2598,6 +2710,14 @@
     }
   }
 
+  function applyRunGrade(won) {
+    if (!ui.endGrade) return;
+    const score = wave * 120 + totalKills * 4 + maxCombo * 10 + runBossKills * 450 + (won ? 900 : 0);
+    const grade = won || score >= 2800 ? "S" : score >= 1700 ? "A" : score >= 950 ? "B" : score >= 480 ? "C" : "D";
+    ui.endGrade.textContent = grade;
+    ui.endGrade.className = `end-grade grade-${grade.toLowerCase()}`;
+  }
+
   function killEnemy(e, dirX, dirY, fromBoom) {
     if (!e || e.dead) return;
     e.dead = true;
@@ -2727,6 +2847,7 @@
           ui.endUnlocks.hidden = reward.unlockedNames.length === 0;
           ui.endUnlocks.textContent = reward.unlockedNames.length > 0 ? `🎉 解锁新角色：${reward.unlockedNames.join("、")}` : "";
         }
+        applyRunGrade(true);
         setScreen("victory");
       } else {
         pendingDrafts += 1;
@@ -2784,6 +2905,7 @@
         ui.endUnlocks.hidden = reward.unlockedNames.length === 0;
         ui.endUnlocks.textContent = reward.unlockedNames.length > 0 ? `🎉 解锁新角色：${reward.unlockedNames.join("、")}` : "";
       }
+      applyRunGrade(false);
       setScreen("gameover");
     }
     updateHud(true);
@@ -2900,7 +3022,24 @@
       if (waveTimeLeft <= 0 && !enemies.some((e) => e.type === "boss")) {
         startWave(wave + 1);
       }
-      checkBuildSynergies();
+      // 五行独立武器升至 Lv.3 时触发「终极觉醒」演出！
+      if (u.kind === "weapon" && u.wepKey && player.weapons[u.wepKey] === 3) {
+        const evoMap = {
+          blades: ["武器觉醒 · 血金诛邪剑", "猩红金刃高速绞杀并迸发火星！"],
+          vines: ["武器觉醒 · 噬血灵藤", "紫翠毒藤每命中 10 次回复 1 生命！"],
+          chain: ["武器觉醒 · 极光雷暴", "双层等离子雷链附带冰霜震荡波！"],
+          meteor: ["武器觉醒 · 业火炼狱", "天火坠落额外留下持续灼烧法环！"],
+          spikes: ["武器觉醒 · 山岳镇魂碑", "每根碑刺爆出玄武震荡波强力眩晕！"],
+        };
+        const evo = evoMap[u.wepKey];
+        if (evo) {
+          showBanner(evo[0], evo[1], 2.5);
+          shockwaves.push({ x: player.x, y: player.y, r: 16, maxR: 220, color: "#ffd25a", life: 0.45, maxLife: 0.45 });
+          Audio.playLevelUp();
+        }
+      } else {
+        checkBuildSynergies();
+      }
     }
     updateHud(true);
   }
@@ -3246,14 +3385,15 @@
     const w = p.weapons;
     const cds = p.weaponCds;
 
-    // 1) 金 · 万剑考勤阵（环身飞旋金色飞剑，自动绞杀贴脸羊群）
+    // 1) 金 · 万剑考勤阵（Lv.3 觉醒为「血金诛邪剑」：猩红金刃更快双倍切击！）
     if (w.blades > 0) {
+      const evo = w.blades >= 3;
       const bladeCount = Math.min(6, w.blades + 1);
       const orbitR = 76 + w.blades * 10;
-      const spinSpd = 3.2 + w.blades * 0.42;
+      const spinSpd = (evo ? 4.4 : 3.2) + w.blades * 0.42;
       bladeAngle += spinSpd * dt;
       bladeTrailAlpha = lerp(bladeTrailAlpha, 1, Math.min(1, dt * 8));
-      const bladeDmg = 28 + w.blades * 18;
+      const bladeDmg = (evo ? 40 : 28) + w.blades * 18;
       for (let b = 0; b < bladeCount; b++) {
         const ang = bladeAngle + (b / bladeCount) * Math.PI * 2;
         const bx = p.x + Math.cos(ang) * orbitR;
@@ -3262,8 +3402,8 @@
           const e = enemies[i];
           if (!e || e.dead) continue;
           if ((e.bladeCd || 0) > 0) continue;
-          if (dist(bx, by, e.x, e.y) < e.r + 22) {
-            e.bladeCd = Math.max(0.22, 0.42 - w.blades * 0.03);
+          if (dist(bx, by, e.x, e.y) < e.r + (evo ? 26 : 22)) {
+            e.bladeCd = Math.max(evo ? 0.16 : 0.22, (evo ? 0.34 : 0.42) - w.blades * 0.03);
             const nx = (e.x - p.x) / (dist(p.x, p.y, e.x, e.y) || 1);
             const ny = (e.y - p.y) / (dist(p.x, p.y, e.x, e.y) || 1);
             const isCrit = Math.random() < p.critChance * 0.85;
@@ -3309,6 +3449,15 @@
             target.poisonDps = Math.max(target.poisonDps || 0, 16 + w.vines * 14);
             target.dizzy = Math.max(target.dizzy || 0, 0.35);
             damageEnemy(target, hitDmg, nx, ny, 220, false, false);
+            // Lv.3 觉醒「噬血灵藤」：每命中 10 次回复 1 点生命！
+            if (w.vines >= 3 && p.hp < p.maxHp) {
+              p.vineHits = (p.vineHits || 0) + 1;
+              if (p.vineHits >= 10) {
+                p.vineHits = 0;
+                p.hp = Math.min(p.maxHp, p.hp + 1);
+                spawnFloatText(p.x, p.y - 28, "灵藤 +1血", "#82de48", 1.25);
+              }
+            }
           }
           Audio.playElementWeapon("wood");
         } else {
@@ -3344,6 +3493,9 @@
               life: 0.24, maxLife: 0.24,
             });
             cur.chillTimer = Math.max(cur.chillTimer || 0, 2.8 + w.chain * 0.45);
+            if (w.chain >= 3) {
+              shockwaves.push({ x: cur.x, y: cur.y, r: 8, maxR: 54, color: "#7de0ff", life: 0.22, maxLife: 0.22 });
+            }
             const nx = (cur.x - prevX) / (dist(prevX, prevY, cur.x, cur.y) || 1);
             const ny = (cur.y - prevY) / (dist(prevX, prevY, cur.x, cur.y) || 1);
             damageEnemy(cur, hitDmg * Math.pow(0.92, j), nx, ny, 140, false, false);
@@ -3396,6 +3548,10 @@
       m.t -= dt;
       if (m.t <= 0) {
         queueExplosion(m.x, m.y, m.r, m.dmg, true, "#ff6a2e");
+        // Lv.3 觉醒「业火炼狱」：落地额外生成友方灼烧法环！
+        if (m.burnLevel >= 3 && hazards.length < 18) {
+          hazards.push({ x: m.x, y: m.y, r: Math.round(m.r * 0.56), life: 3.0, maxLife: 3.0, friendly: true });
+        }
         for (let j = 0; j < enemies.length; j++) {
           const e = enemies[j];
           if (!e || e.dead) continue;
@@ -3431,6 +3587,10 @@
                 h: 22 + s * 6 + w.spikes * 3,
                 life: 0.42, maxLife: 0.42,
               });
+              // Lv.3 觉醒「山岳镇魂碑」：爆出土金震荡波！
+              if (w.spikes >= 3 && s === 2 && shockwaves.length < 28) {
+                shockwaves.push({ x: sx, y: sy, r: 10, maxR: 88, color: "#e8c799", life: 0.28, maxLife: 0.28 });
+              }
               for (let j = 0; j < enemies.length; j++) {
                 const e = enemies[j];
                 if (!e || e.dead) continue;
@@ -3563,7 +3723,7 @@
       ctx.save();
       ctx.globalAlpha = a;
       ctx.lineCap = "round";
-      ctx.strokeStyle = "#205218";
+      ctx.strokeStyle = (player.weapons.vines >= 3) ? "#b36bff" : "#205218";
       ctx.lineWidth = 9 * a + 2;
       ctx.beginPath();
       ctx.moveTo(v.x1, v.y1);
@@ -3593,11 +3753,11 @@
       ctx.beginPath();
       ctx.moveTo(pts[0].x, pts[0].y);
       for (let k = 1; k < pts.length; k++) ctx.lineTo(pts[k].x, pts[k].y);
-      ctx.strokeStyle = "#36b8ff";
-      ctx.lineWidth = 8 * a + 2;
+      ctx.strokeStyle = (player.weapons.chain >= 3) ? "#a5f0ff" : "#36b8ff";
+      ctx.lineWidth = ((player.weapons.chain >= 3) ? 12 : 8) * a + 2;
       ctx.stroke();
-      ctx.strokeStyle = "#e8faff";
-      ctx.lineWidth = 2.6 * a + 0.8;
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 2.8 * a + 0.8;
       ctx.stroke();
       const endP = pts[pts.length - 1];
       ctx.strokeStyle = "#7de0ff";
@@ -3608,14 +3768,15 @@
       ctx.restore();
     }
 
-    // 1) 金 · 万剑考勤阵（环身金色飞剑 + 弧光拖尾）
+    // 1) 金 · 万剑考勤阵（Lv.3 觉醒为「血金诛邪剑」猩红金刃！）
     if (p.weapons.blades > 0) {
+      const evo = p.weapons.blades >= 3;
       const bladeCount = Math.min(6, p.weapons.blades + 1);
       const orbitR = 76 + p.weapons.blades * 10;
       ctx.save();
-      ctx.globalAlpha = 0.22 * bladeTrailAlpha;
-      ctx.strokeStyle = "#f2c14e";
-      ctx.lineWidth = 6;
+      ctx.globalAlpha = (evo ? 0.34 : 0.22) * bladeTrailAlpha;
+      ctx.strokeStyle = evo ? "#ff3b3f" : "#f2c14e";
+      ctx.lineWidth = evo ? 8 : 6;
       ctx.beginPath();
       ctx.arc(p.x, p.y, orbitR, 0, Math.PI * 2);
       ctx.stroke();
@@ -3628,27 +3789,24 @@
         ctx.save();
         ctx.translate(bx, by);
         ctx.rotate(ang + Math.PI * 0.5);
-        // 拖尾剑弧
-        ctx.strokeStyle = "rgba(255, 206, 92, 0.55)";
-        ctx.lineWidth = 4;
+        ctx.strokeStyle = evo ? "rgba(255, 62, 62, 0.72)" : "rgba(255, 206, 92, 0.55)";
+        ctx.lineWidth = evo ? 5.5 : 4;
         ctx.beginPath();
-        ctx.moveTo(-26, 4);
+        ctx.moveTo(evo ? -34 : -26, 4);
         ctx.quadraticCurveTo(-10, -2, 0, 0);
         ctx.stroke();
-        // 金色飞剑本体
-        ctx.fillStyle = "#fff3bf";
-        ctx.strokeStyle = "#8a5a12";
-        ctx.lineWidth = 1.6;
+        ctx.fillStyle = evo ? "#ffd6d6" : "#fff3bf";
+        ctx.strokeStyle = evo ? "#c91820" : "#8a5a12";
+        ctx.lineWidth = evo ? 2.2 : 1.6;
         ctx.beginPath();
-        ctx.moveTo(19, 0);
-        ctx.lineTo(-10, -5);
+        ctx.moveTo(evo ? 24 : 19, 0);
+        ctx.lineTo(-10, evo ? -6.5 : -5);
         ctx.lineTo(-6, 0);
-        ctx.lineTo(-10, 5);
+        ctx.lineTo(-10, evo ? 6.5 : 5);
         ctx.closePath();
         ctx.fill();
         ctx.stroke();
-        // 剑柄护手
-        ctx.fillStyle = "#c91820";
+        ctx.fillStyle = evo ? "#f2be49" : "#c91820";
         ctx.fillRect(-13, -6, 3.5, 12);
         ctx.restore();
       }
@@ -4704,6 +4862,20 @@
     ctx.globalAlpha = 1;
 
     ctx.restore();
+
+    // 三章节视觉主题氛围叠色（纯 fillRect，零渐变开销、丝滑 60fps！）
+    if (endlessMode && wave >= 4) {
+      ctx.fillStyle = `rgba(92, 10, 22, ${0.1 + Math.sin(elapsed * 1.4) * 0.03})`;
+      ctx.fillRect(0, 0, vw, vh);
+    } else if (!endlessMode && wave >= 21) {
+      // 三章·祭坛：黑曜紫红邪典压迫氛围
+      ctx.fillStyle = `rgba(42, 8, 52, ${0.18 + Math.sin(elapsed * 1.8) * 0.04})`;
+      ctx.fillRect(0, 0, vw, vh);
+    } else if (!endlessMode && wave >= 11) {
+      // 二章·血楼：暗绯血雾染顶
+      ctx.fillStyle = `rgba(110, 12, 16, ${0.13 + Math.sin(elapsed * 1.5) * 0.03})`;
+      ctx.fillRect(0, 0, vw, vh);
+    }
   }
 
   function drawPillar(pil) {
@@ -4800,6 +4972,20 @@
       ctx.stroke();
     }
     ctx.restore();
+
+    // 三章节视觉主题氛围叠色（纯 fillRect，零渐变开销、丝滑 60fps！）
+    if (endlessMode && wave >= 4) {
+      ctx.fillStyle = `rgba(92, 10, 22, ${0.1 + Math.sin(elapsed * 1.4) * 0.03})`;
+      ctx.fillRect(0, 0, vw, vh);
+    } else if (!endlessMode && wave >= 21) {
+      // 三章·祭坛：黑曜紫红邪典压迫氛围
+      ctx.fillStyle = `rgba(42, 8, 52, ${0.18 + Math.sin(elapsed * 1.8) * 0.04})`;
+      ctx.fillRect(0, 0, vw, vh);
+    } else if (!endlessMode && wave >= 11) {
+      // 二章·血楼：暗绯血雾染顶
+      ctx.fillStyle = `rgba(110, 12, 16, ${0.13 + Math.sin(elapsed * 1.5) * 0.03})`;
+      ctx.fillRect(0, 0, vw, vh);
+    }
   }
 
   function drawPlayer() {
@@ -5109,6 +5295,20 @@
     }
 
     ctx.restore();
+
+    // 三章节视觉主题氛围叠色（纯 fillRect，零渐变开销、丝滑 60fps！）
+    if (endlessMode && wave >= 4) {
+      ctx.fillStyle = `rgba(92, 10, 22, ${0.1 + Math.sin(elapsed * 1.4) * 0.03})`;
+      ctx.fillRect(0, 0, vw, vh);
+    } else if (!endlessMode && wave >= 21) {
+      // 三章·祭坛：黑曜紫红邪典压迫氛围
+      ctx.fillStyle = `rgba(42, 8, 52, ${0.18 + Math.sin(elapsed * 1.8) * 0.04})`;
+      ctx.fillRect(0, 0, vw, vh);
+    } else if (!endlessMode && wave >= 11) {
+      // 二章·血楼：暗绯血雾染顶
+      ctx.fillStyle = `rgba(110, 12, 16, ${0.13 + Math.sin(elapsed * 1.5) * 0.03})`;
+      ctx.fillRect(0, 0, vw, vh);
+    }
   }
 
   function drawEnemy(e) {
@@ -5710,6 +5910,12 @@
       if (ui.touchMeleeCd) ui.touchMeleeCd.style.transform = `scaleY(${mPct})`;
       hudCache.mPct = mPct;
     }
+
+    const lowHp = gameState === "playing" && p.hp > 0 && p.hp <= 1;
+    if (ui.lowHpVignette && (force || hudCache.lowHp !== lowHp)) {
+      ui.lowHpVignette.classList.toggle("active", lowHp);
+      hudCache.lowHp = lowHp;
+    }
   }
 
   // ====== 场景渲染收尾：动态准星 & 虚拟摇杆 ======
@@ -5732,6 +5938,20 @@
     ctx.fill();
     ctx.stroke();
     ctx.restore();
+
+    // 三章节视觉主题氛围叠色（纯 fillRect，零渐变开销、丝滑 60fps！）
+    if (endlessMode && wave >= 4) {
+      ctx.fillStyle = `rgba(92, 10, 22, ${0.1 + Math.sin(elapsed * 1.4) * 0.03})`;
+      ctx.fillRect(0, 0, vw, vh);
+    } else if (!endlessMode && wave >= 21) {
+      // 三章·祭坛：黑曜紫红邪典压迫氛围
+      ctx.fillStyle = `rgba(42, 8, 52, ${0.18 + Math.sin(elapsed * 1.8) * 0.04})`;
+      ctx.fillRect(0, 0, vw, vh);
+    } else if (!endlessMode && wave >= 11) {
+      // 二章·血楼：暗绯血雾染顶
+      ctx.fillStyle = `rgba(110, 12, 16, ${0.13 + Math.sin(elapsed * 1.5) * 0.03})`;
+      ctx.fillRect(0, 0, vw, vh);
+    }
   }
 
   function drawCrosshair() {
@@ -5764,6 +5984,20 @@
     ctx.arc(0, 0, 2.2, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
+
+    // 三章节视觉主题氛围叠色（纯 fillRect，零渐变开销、丝滑 60fps！）
+    if (endlessMode && wave >= 4) {
+      ctx.fillStyle = `rgba(92, 10, 22, ${0.1 + Math.sin(elapsed * 1.4) * 0.03})`;
+      ctx.fillRect(0, 0, vw, vh);
+    } else if (!endlessMode && wave >= 21) {
+      // 三章·祭坛：黑曜紫红邪典压迫氛围
+      ctx.fillStyle = `rgba(42, 8, 52, ${0.18 + Math.sin(elapsed * 1.8) * 0.04})`;
+      ctx.fillRect(0, 0, vw, vh);
+    } else if (!endlessMode && wave >= 11) {
+      // 二章·血楼：暗绯血雾染顶
+      ctx.fillStyle = `rgba(110, 12, 16, ${0.13 + Math.sin(elapsed * 1.5) * 0.03})`;
+      ctx.fillRect(0, 0, vw, vh);
+    }
   }
 
   // ====== 屏幕边缘精英/补给指示箭头 & 战术小地图 ======
@@ -5868,7 +6102,7 @@
       lastTs = ts;
       if (vw < 10 || vh < 10) return;
 
-      if (gameState === "title" || gameState === "loadout" || gameState === "archive") {
+      if (gameState === "title" || gameState === "loadout" || gameState === "archive" || gameState === "shop") {
         renderTitleScreen(dt);
       } else if (gameState === "playing") {
         updatePlaying(dt);
@@ -6103,6 +6337,39 @@
   if (ui.btnCloseLoadout) ui.btnCloseLoadout.addEventListener("click", () => { renderRoleMenu(); setScreen("title"); });
   if (ui.btnOpenArchive) ui.btnOpenArchive.addEventListener("click", () => { renderArchive(); setScreen("archive"); });
   if (ui.btnCloseArchive) ui.btnCloseArchive.addEventListener("click", () => setScreen("title"));
+  if (ui.btnOpenShop) ui.btnOpenShop.addEventListener("click", () => { renderShop(); setScreen("shop"); });
+  if (ui.btnCloseShop) ui.btnCloseShop.addEventListener("click", () => setScreen("title"));
+  if (ui.btnResetTalents) ui.btnResetTalents.addEventListener("click", resetAllTalents);
+  if (ui.btnBgmToggle) {
+    ui.btnBgmToggle.addEventListener("click", () => {
+      Audio.init();
+      const off = Audio.toggleMusic();
+      if (ui.bgmState) ui.bgmState.textContent = off ? "关" : "开";
+    });
+  }
+  if (ui.btnDmgNumToggle) {
+    ui.btnDmgNumToggle.addEventListener("click", () => {
+      showDamageNums = !showDamageNums;
+      if (ui.dmgNumState) ui.dmgNumState.textContent = showDamageNums ? "开" : "关";
+    });
+  }
+  if (ui.btnShareScore) {
+    ui.btnShareScore.addEventListener("click", () => {
+      const modeName = (MODES[selectedMode] || MODES.campaign).name;
+      const roleName = (ROLES[selectedRole] || ROLES.clerk).name;
+      const grade = ui.endGrade ? ui.endGrade.textContent : "B";
+      const txt = `【血角考勤 v1.0】评级 ${grade}｜${modeName} · ${roleName}｜抵达第 ${wave} 关 · 击杀 ${totalKills} · 最高连杀 ${maxCombo}！`;
+      const done = () => {
+        ui.btnShareScore.textContent = "已复制战绩！";
+        setTimeout(() => { if (ui.btnShareScore) ui.btnShareScore.textContent = "复制战绩"; }, 1800);
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(txt).then(done).catch(() => { prompt("复制战绩发给朋友：", txt); });
+      } else {
+        prompt("复制战绩发给朋友：", txt);
+      }
+    });
+  }
   ui.btnRestart.addEventListener("click", () => startNewGame());
   ui.btnPauseRestart.addEventListener("click", () => startNewGame());
   if (ui.btnPauseMenu) ui.btnPauseMenu.addEventListener("click", () => returnToMenu());
