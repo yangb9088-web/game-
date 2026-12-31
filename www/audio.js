@@ -11,6 +11,7 @@
       this.compressor = null;
       this.noiseBuffer = null;
       this.muted = false;
+      this.bgmMuted = false;
       this.mode = "idle"; // idle | title | combat | boss | pause
       this.step = 0;
       this.nextNoteTime = 0;
@@ -81,6 +82,15 @@
       return this.muted;
     }
 
+    toggleMusic() {
+      this.bgmMuted = !this.bgmMuted;
+      if (this.musicGain && this.ctx) {
+        const target = this.bgmMuted ? 0 : (this.mode === "boss" ? 0.44 : this.mode === "pause" ? 0.14 : 0.36);
+        this.musicGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.06);
+      }
+      return this.bgmMuted;
+    }
+
     setMode(mode, intensity = 1) {
       this.mode = mode;
       this.waveIntensity = intensity;
@@ -90,6 +100,11 @@
         this._startTitleDrone();
       } else {
         this._stopTitleDrone();
+      }
+
+      if (this.bgmMuted) {
+        this.musicGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.05);
+        return;
       }
 
       if (mode === "combat" || mode === "boss") {
