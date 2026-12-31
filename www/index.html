@@ -26,6 +26,7 @@
     <!-- 极轻微的胶片颗粒与暗角叠层 -->
     <div id="film-overlay" aria-hidden="true"></div>
     <div id="boss-strobe" aria-hidden="true"></div>
+    <div id="low-hp-vignette" aria-hidden="true"></div>
 
     <!-- 右上角常驻音频与快捷开关 -->
     <div id="corner-controls">
@@ -83,6 +84,10 @@
               <span>角色与模式</span>
               <span class="menu-btn-meta" id="menu-loadout-meta">3 / 7</span>
             </button>
+            <button id="btn-open-shop" class="menu-btn-alt" type="button">
+              <span>黑市天赋<span id="shop-dot" class="shop-dot" hidden></span></span>
+              <span class="menu-btn-meta" id="menu-shop-meta">0 / 30</span>
+            </button>
             <button id="btn-open-archive" class="menu-btn-alt" type="button">
               <span>战绩与成就</span>
               <span class="menu-btn-meta" id="menu-archive-meta">0 / 5</span>
@@ -111,7 +116,7 @@
       <div class="tape-footer" aria-hidden="true">
         <span>REC ●</span>
         <span id="tape-timecode">00:00:00:00</span>
-        <span>SP / 60FPS</span>
+        <span>v1.0 · 60FPS</span>
       </div>
     </section>
 
@@ -162,6 +167,24 @@
             </div>
           </div>
         </div>
+      </div>
+    </section>
+
+    <!-- 黑市考勤处：永久天赋升级商店 -->
+    <section id="shop-screen" class="overlay-screen modal-dim">
+      <div class="archive-panel">
+        <div class="loadout-top">
+          <div>
+            <h2>黑市考勤处 · 永久天赋</h2>
+            <p>用羊角币永久强化基础属性，随时可免费全额重置换流派</p>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+            <span class="meta-pill">🪙 <strong id="shop-coins">0</strong></span>
+            <button id="btn-reset-talents" class="btn-secondary" type="button">全额重置</button>
+            <button id="btn-close-shop" class="btn-secondary" type="button">返回封面</button>
+          </div>
+        </div>
+        <div id="shop-grid" class="shop-grid"></div>
       </div>
     </section>
 
@@ -287,8 +310,14 @@
           <button id="btn-resume" class="btn-primary">
             <span class="btn-label">继续战斗</span>
           </button>
+          <button id="btn-bgm-toggle" class="btn-secondary" type="button">
+            音乐：<span id="bgm-state">开</span>
+          </button>
           <button id="btn-shake-toggle" class="btn-secondary" type="button">
             震屏：<span id="shake-state">开</span>
+          </button>
+          <button id="btn-dmgnum-toggle" class="btn-secondary" type="button">
+            飘字：<span id="dmgnum-state">开</span>
           </button>
           <button id="btn-pause-restart" class="btn-secondary" type="button">重新打卡</button>
           <button id="btn-pause-menu" class="btn-secondary" type="button">返回主菜单</button>
@@ -299,6 +328,7 @@
     <!-- 结算 / 通关 / 死亡 -->
     <section id="end-screen" class="overlay-screen modal-dim">
       <div class="end-panel">
+        <div id="end-grade" class="end-grade" aria-label="本局评级">B</div>
         <div id="end-tag" class="stamp-badge">考勤异常</div>
         <h2 id="end-title">被羊群吞没</h2>
         <p id="end-desc" class="end-desc">办公室地板已经彻底变红了</p>
@@ -316,6 +346,7 @@
           <button id="btn-restart" class="btn-primary">
             <span class="btn-label">重新打卡 (R)</span>
           </button>
+          <button id="btn-share-score" class="btn-secondary" type="button">复制战绩</button>
           <button id="btn-end-menu" class="btn-secondary" type="button">返回主菜单</button>
         </div>
       </div>
