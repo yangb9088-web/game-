@@ -1,0 +1,12 @@
+{
+  "appId": "com.sheepovertime.cultgame",
+  "appName": "血角考勤",
+  "webDir": "www",
+  "android": {
+    "backgroundColor": "#14110e",
+    "allowMixedContent": false
+  },
+  "server": {
+    "androidScheme": "https"
+  }
+}
