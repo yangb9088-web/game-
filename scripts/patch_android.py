@@ -111,6 +111,12 @@ public class MainActivity extends BridgeActivity {{
             lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
             getWindow().setAttributes(lp);
         }}
+        if (this.bridge != null && this.bridge.getWebView() != null) {{
+            android.webkit.WebSettings ws = this.bridge.getWebView().getSettings();
+            ws.setLoadWithOverviewMode(false);
+            ws.setUseWideViewPort(true);
+            ws.setTextZoom(100);
+        }}
         enableImmersiveFullscreen();
     }}
 
