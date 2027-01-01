@@ -205,6 +205,7 @@
     killCount: document.getElementById("kill-count"),
     buildBar: document.getElementById("build-bar"),
     bossHud: document.getElementById("boss-hud"),
+    bossName: document.getElementById("boss-name"),
     bossPhase: document.getElementById("boss-phase"),
     bossBarFill: document.getElementById("boss-bar-fill"),
     dashCd: document.getElementById("dash-cd"),
@@ -1165,6 +1166,7 @@
   let shockwaves = [];
   let props = []; // 可破坏办公杂物
   let supplies = []; // 场中刷新的咖啡/急救补给
+  let chests = []; // Boss 掉落的黑市黄金秘匣（回血+羊角币+额外三选一！）
   let pendingSpawns = []; // 地面召唤预警圈，避免凭空刷脸
   let pendingExplosions = []; // 延迟爆炸队列，彻底杜绝连锁递归与数组越界卡屏
   let ambientMotes = []; // 广场漂浮灰烬与浮尘
@@ -2015,6 +2017,7 @@
     hazards = [];
     shockwaves = [];
     supplies = [];
+    chests = [];
     pendingSpawns = [];
     pendingExplosions = [];
     unlockedSynergies = new Set();
@@ -2139,11 +2142,15 @@
       waveTimeLeft = 999;
       const isFinalBoss = !mode.endless && w === BOSS_WAVE;
       const bossCount = (mode.endless && w >= 9) || (!mode.endless && w >= 25) ? 2 : 1;
-      ui.waveLabel.textContent = isFinalBoss ? "第 30 关 · 终局" : bossCount >= 2 ? `第 ${w} 关 · 双总监` : `${mode.endless ? "无尽" : "闯关"} · 第 ${w} 波`;
-      ui.waveSub.textContent = isFinalBoss ? "终极双黑山羊总监决战！" : bossCount >= 2 ? "两只黑山羊同时降临！" : "部门总监亲临现场";
+      const primaryKind = mode.endless
+        ? (w % 9 === 0 ? "hydra" : w % 6 === 0 ? "matriarch" : "director")
+        : (w <= 10 ? "director" : w <= 20 ? "matriarch" : "hydra");
+      const kindMeta = BOSS_DEFS[primaryKind] || BOSS_DEFS.director;
+      ui.waveLabel.textContent = isFinalBoss ? "第 30 关 · 终局" : bossCount >= 2 ? `第 ${w} 关 · 双头目` : `${mode.endless ? "无尽" : "闯关"} · 第 ${w} 波`;
+      ui.waveSub.textContent = isFinalBoss ? "祭坛双头魔与血雾羊后终局决战！" : bossCount >= 2 ? "两尊邪典头目同时降临！" : kindMeta.name;
       showBanner(
-        isFinalBoss ? "终极决战 · 双总监" : bossCount >= 2 ? "双总监查岗！" : `黑山羊 · 第 ${w} 关总监`,
-        isFinalBoss ? "通关第 30 关即刻加冕！" : "全员立正 · 别被角顶穿",
+        isFinalBoss ? "终极决战 · 双尊降临" : bossCount >= 2 ? "双头目查岗！" : `${kindMeta.short} · 第 ${w} 关`,
+        isFinalBoss ? "通关第 30 关即刻加冕！" : kindMeta.tagline,
         2.8
       );
       Audio.playBossBell();
@@ -2153,7 +2160,8 @@
         ? (0.95 + w * 0.16) * (bossCount >= 2 ? 0.8 : 1)
         : (0.68 + w * 0.085) * (bossCount >= 2 ? 0.85 : 1);
       for (let b = 0; b < bossCount; b++) {
-        spawnBoss(hpScale);
+        const bKind = b === 0 ? primaryKind : (primaryKind === "hydra" ? "matriarch" : "director");
+        spawnBoss(hpScale, bKind);
         if (b === 1) {
           const last = enemies[enemies.length - 1];
           if (last) { last.x = WORLD_W * 0.25; last.y = WORLD_H - WALL_PAD - 140; }
@@ -2176,11 +2184,12 @@
         "全员失控 · 暴动高峰",
         "血肉横飞 · 越杀越猛",
       ];
+      const isChapterJump = !mode.endless && (w === 11 || w === 21);
       ui.waveSub.textContent = currentEvent ? `${currentEvent.name} · ${currentEvent.desc}` : subs[Math.min(w - 1, subs.length - 1)];
       showBanner(
-        currentEvent ? currentEvent.name : (mode.endless ? `第 ${w} 波` : `第 ${w} / 30 关`),
-        currentEvent ? currentEvent.desc : ui.waveSub.textContent,
-        2.1
+        isChapterJump ? (w === 11 ? "进入二章 · 血楼" : "进入三章 · 祭坛") : currentEvent ? currentEvent.name : (mode.endless ? `第 ${w} 波` : `第 ${w} / 30 关`),
+        isChapterJump ? (w === 11 ? "血雾弥漫 · 血雾羊后在前方守候" : "祭坛苏醒 · 双头董事长降临！") : currentEvent ? currentEvent.desc : ui.waveSub.textContent,
+        isChapterJump ? 2.8 : 2.1
       );
       Audio.setMode("combat", w);
       const initCount = Math.min(26, Math.round((4 + Math.min(18, w * 1.35)) * mode.diffMult));
@@ -2296,42 +2305,78 @@
     enemies.push(e);
   }
 
-  function spawnBoss(hpMult = 1) {
+  // ====== 三大章节差异化 Boss 定义 ======
+  const BOSS_DEFS = {
+    director: {
+      name: "黑山羊 · 部门总监",
+      short: "部门总监",
+      tagline: "跪下加班 · 小心红线冲锋",
+      r: 52,
+      hpMult: 1.0,
+      speed: 122,
+      color: "#ff3138",
+    },
+    matriarch: {
+      name: "血雾羊后 · 行政总裁",
+      short: "血雾羊后",
+      tagline: "血雾瞬移 · 毒酸环形喷泉",
+      r: 50,
+      hpMult: 1.18,
+      speed: 136,
+      color: "#e048ff",
+    },
+    hydra: {
+      name: "祭坛双头魔 · 董事长",
+      short: "双头董事长",
+      tagline: "螺旋骨刺 · 三连重压地震",
+      r: 62,
+      hpMult: 1.45,
+      speed: 110,
+      color: "#f2be49",
+    },
+  };
+
+  function spawnBoss(hpMult = 1, bossKind = "director") {
+    const def = BOSS_DEFS[bossKind] || BOSS_DEFS.director;
     const pos = { x: WORLD_W / 2, y: WALL_PAD + 115 };
-    const bossHp = Math.round(2450 * hpMult);
+    const bossHp = Math.round(2450 * hpMult * def.hpMult);
     enemies.push({
       type: "boss",
+      bossKind,
+      bossName: def.name,
       x: pos.x,
       y: pos.y,
       vx: 0,
       vy: 0,
       kbx: 0,
       kby: 0,
-      r: 52,
+      r: def.r,
       hp: bossHp,
       maxHp: bossHp,
-      speed: 122,
+      speed: def.speed,
       kbResist: 0.9,
-      xp: 220,
+      xp: 240,
       flash: 0,
       squash: 0,
       hopPhase: 0,
       facing: Math.PI / 2,
       state: "stalk",
-      stateTimer: 1.5,
+      stateTimer: 1.4,
       patternIdx: 0,
+      spiralAng: 0,
       chargeDx: 0,
       chargeDy: 0,
       phase2: false,
       hasteTimer: 0,
       dizzy: 0,
     });
-    shockwaves.push({ x: pos.x, y: pos.y, r: 20, maxR: 320, color: "#ff3138", life: 0.65, maxLife: 0.65 });
+    shockwaves.push({ x: pos.x, y: pos.y, r: 20, maxR: 320, color: def.color, life: 0.65, maxLife: 0.65 });
     slowmo = 0.52;
     addShake(0.45, 0, 0);
     Audio.playBossBell();
-    showBanner("总监降临", "跪下加班 · 处决黑山羊", 2.2);
+    showBanner(`${def.short}降临`, def.tagline, 2.2);
     ui.bossHud.hidden = false;
+    if (ui.bossName) ui.bossName.textContent = def.name;
     ui.bossPhase.textContent = "一阶段";
     ui.bossStrobe.classList.add("active");
   }
@@ -2846,13 +2891,15 @@
       }
     }
 
-    // 击败 Boss 触发通关或继续无尽波次（兼容无尽第 9 波双总监！）
+    // 击败 Boss 掉落黄金黑市秘匣 + 触发通关或继续无尽波次（兼容双头目！）
     if (isBoss) {
       runBossKills += 1;
+      chests.push({ x: e.x, y: e.y, r: 22, life: 35, bob: 0 });
+      spawnFloatText(e.x, e.y - 52, "掉落黄金秘匣！", "#ffd25a", 1.45);
       const otherBossAlive = enemies.some((o) => o !== e && o.type === "boss" && !o.dead);
       if (otherBossAlive) {
         addShake(0.45, 0, 0);
-        spawnFloatText(e.x, e.y - 40, "击败一名总监！", "#ffd25a", 1.5);
+        spawnFloatText(e.x, e.y - 26, "击败一名头目！", "#ffd25a", 1.4);
         return;
       }
       ui.bossHud.hidden = true;
@@ -3343,6 +3390,26 @@
       }
     }
 
+    // 黑市黄金秘匣拾取（回血 +2 + 立即奖 60 羊角币 + 额外三选一！）
+    for (let i = chests.length - 1; i >= 0; i--) {
+      const ch = chests[i];
+      ch.bob += dt * 5;
+      ch.life -= dt;
+      if (ch.life <= 0) { chests.splice(i, 1); continue; }
+      if (dist(p.x, p.y, ch.x, ch.y) < p.r + ch.r + 12) {
+        p.hp = Math.min(p.maxHp, p.hp + 2);
+        meta.coins += 60;
+        saveMeta();
+        Audio.playLevelUp();
+        shockwaves.push({ x: ch.x, y: ch.y, r: 12, maxR: 165, color: "#ffd25a", life: 0.42, maxLife: 0.42 });
+        spawnFloatText(p.x, p.y - 34, "秘匣！+2血 +60币", "#ffd25a", 1.45);
+        chests.splice(i, 1);
+        pendingDrafts += 1;
+        if (gameState === "playing") openUpgradeDraft("黑市黄金秘匣", "Boss 遗宝！额外白嫖一件强化！");
+        return;
+      }
+    }
+
     // 漂浮灰烬/浮尘氛围
     for (const m of ambientMotes) {
       m.x += m.vx * dt;
@@ -3366,10 +3433,11 @@
     }
 
     // 缓存 Boss 状态（每帧仅扫描一次，供 HUD 与小地图共用）
-    let bossCount = 0, bossCurHp = 0, bossTotHp = 0;
+    let bossCount = 0, bossCurHp = 0, bossTotHp = 0, bossFirstName = "";
     for (let i = 0; i < enemies.length; i++) {
       const e = enemies[i];
       if (e && e.type === "boss" && !e.dead) {
+        if (bossCount === 0) bossFirstName = e.bossName || "黑山羊 · 部门总监";
         bossCount++;
         bossCurHp += Math.max(0, e.hp);
         bossTotHp += e.maxHp;
@@ -3377,11 +3445,13 @@
     }
     if (bossCount > 0) {
       if (hudCache.bossHidden !== false) { ui.bossHud.hidden = false; hudCache.bossHidden = false; }
+      const bTitle = bossCount >= 2 ? "双尊查岗 · 终局对决" : bossFirstName;
+      if (ui.bossName && hudCache.bossTitle !== bTitle) { ui.bossName.textContent = bTitle; hudCache.bossTitle = bTitle; }
       const bw = `${clamp((bossCurHp / (bossTotHp || 1)) * 100, 0, 100).toFixed(1)}%`;
       if (hudCache.bossBarW !== bw) { ui.bossBarFill.style.width = bw; hudCache.bossBarW = bw; }
-      if (bossCount >= 2 && hudCache.bossPhase !== `双总监 ×${bossCount}`) {
-        ui.bossPhase.textContent = `双总监 ×${bossCount}`;
-        hudCache.bossPhase = `双总监 ×${bossCount}`;
+      if (bossCount >= 2 && hudCache.bossPhase !== `双头目 ×${bossCount}`) {
+        ui.bossPhase.textContent = `双头目 ×${bossCount}`;
+        hudCache.bossPhase = `双头目 ×${bossCount}`;
       }
     } else if (hudCache.bossHidden !== true) {
       ui.bossHud.hidden = true;
@@ -4216,7 +4286,137 @@
   function updateBossAI(e, dt, nx, ny, d) {
     e.stateTimer -= dt;
     const p2 = e.phase2;
+    const kind = e.bossKind || "director";
 
+    // —— 二章 Boss：血雾羊后 · 行政总裁（毒酸喷泉 / 血雾瞬移 / 召唤毒羊） ——
+    if (kind === "matriarch") {
+      if (e.state === "stalk") {
+        e.facing = Math.atan2(ny, nx);
+        e.vx = nx * e.speed * (p2 ? 1.35 : 1.0);
+        e.vy = ny * e.speed * (p2 ? 1.35 : 1.0);
+        if (e.stateTimer <= 0) {
+          const pat = e.patternIdx % 3;
+          e.patternIdx++;
+          if (pat === 0) {
+            e.state = "fountain";
+            e.stateTimer = p2 ? 1.85 : 1.45;
+            e.shotTick = 0;
+            e.vx = 0; e.vy = 0;
+          } else if (pat === 1) {
+            e.state = "blink";
+            e.stateTimer = 0.52;
+            e.vx = 0; e.vy = 0;
+            shockwaves.push({ x: e.x, y: e.y, r: 16, maxR: 135, color: "#e048ff", life: 0.35, maxLife: 0.35 });
+          } else {
+            e.state = "summon";
+            e.stateTimer = 0.75;
+            e.vx = 0; e.vy = 0;
+            Audio.playBossBell();
+            shockwaves.push({ x: e.x, y: e.y, r: 24, maxR: 260, color: "#82de48", life: 0.5, maxLife: 0.5 });
+            const cnt = p2 ? 5 : 3;
+            for (let k = 0; k < cnt; k++) {
+              const a = (k / cnt) * Math.PI * 2;
+              spawnSheep(k % 2 === 0 ? "spitter" : "bomber", clamp(e.x + Math.cos(a) * 115, WALL_PAD + 36, WORLD_W - WALL_PAD - 36), clamp(e.y + Math.sin(a) * 115, WALL_PAD + 36, WORLD_H - WALL_PAD - 36));
+            }
+          }
+        }
+      } else if (e.state === "fountain") {
+        e.shotTick -= dt;
+        e.spiralAng = (e.spiralAng || 0) + dt * 2.2;
+        if (e.shotTick <= 0) {
+          e.shotTick = p2 ? 0.34 : 0.44;
+          const ways = p2 ? 10 : 8;
+          for (let k = 0; k < ways; k++) {
+            const ang = e.spiralAng + (k / ways) * Math.PI * 2;
+            enemyBullets.push({
+              x: e.x + Math.cos(ang) * 44, y: e.y + Math.sin(ang) * 44,
+              vx: Math.cos(ang) * (p2 ? 320 : 275), vy: Math.sin(ang) * (p2 ? 320 : 275),
+              r: 9.5, color: k % 2 === 0 ? "#82de48" : "#e048ff", puddle: k % 2 === 0, life: 2.1,
+            });
+          }
+        }
+        if (e.stateTimer <= 0) { e.state = "stalk"; e.stateTimer = p2 ? 1.1 : 1.55; }
+      } else if (e.state === "blink") {
+        if (e.stateTimer <= 0) {
+          const ang = rand(0, Math.PI * 2);
+          e.x = clamp(player.x + Math.cos(ang) * 240, WALL_PAD + 70, WORLD_W - WALL_PAD - 70);
+          e.y = clamp(player.y + Math.sin(ang) * 240, WALL_PAD + 70, WORLD_H - WALL_PAD - 70);
+          shockwaves.push({ x: e.x, y: e.y, r: 18, maxR: 165, color: "#e048ff", life: 0.4, maxLife: 0.4 });
+          addShake(0.28, 0, 0);
+          Audio.playBleat(0.95);
+          e.state = "stalk";
+          e.stateTimer = p2 ? 1.0 : 1.4;
+        }
+      } else if (e.state === "summon") {
+        if (e.stateTimer <= 0) { e.state = "stalk"; e.stateTimer = p2 ? 1.15 : 1.5; }
+      }
+      return;
+    }
+
+    // —— 三章 Boss：祭坛双头魔 · 董事长（旋转十字骨刺 / 三连地震 / 精英援军） ——
+    if (kind === "hydra") {
+      if (e.state === "stalk") {
+        e.facing = Math.atan2(ny, nx);
+        e.vx = nx * e.speed * (p2 ? 1.32 : 1.0);
+        e.vy = ny * e.speed * (p2 ? 1.32 : 1.0);
+        if (e.stateTimer <= 0) {
+          const pat = e.patternIdx % 3;
+          e.patternIdx++;
+          if (pat === 0) {
+            e.state = "spiral";
+            e.stateTimer = p2 ? 2.1 : 1.7;
+            e.shotTick = 0;
+            e.vx = 0; e.vy = 0;
+          } else if (pat === 1) {
+            e.state = "quake";
+            e.stateTimer = 1.65;
+            e.shotTick = 0;
+            e.vx = 0; e.vy = 0;
+          } else {
+            e.state = "summon";
+            e.stateTimer = 0.8;
+            e.vx = 0; e.vy = 0;
+            Audio.playBossBell();
+            shockwaves.push({ x: e.x, y: e.y, r: 30, maxR: 340, color: "#f2be49", life: 0.55, maxLife: 0.55 });
+            spawnSheep("acolyte", clamp(e.x - 110, WALL_PAD + 40, WORLD_W - WALL_PAD - 40), clamp(e.y, WALL_PAD + 40, WORLD_H - WALL_PAD - 40));
+            spawnSheep("ram", clamp(e.x + 110, WALL_PAD + 40, WORLD_W - WALL_PAD - 40), clamp(e.y, WALL_PAD + 40, WORLD_H - WALL_PAD - 40));
+            if (p2) spawnSheep("bomber", clamp(e.x, WALL_PAD + 40, WORLD_W - WALL_PAD - 40), clamp(e.y + 110, WALL_PAD + 40, WORLD_H - WALL_PAD - 40));
+          }
+        }
+      } else if (e.state === "spiral") {
+        e.shotTick -= dt;
+        e.spiralAng = (e.spiralAng || 0) + dt * (p2 ? 3.2 : 2.4);
+        if (e.shotTick <= 0) {
+          e.shotTick = p2 ? 0.14 : 0.19;
+          const arms = p2 ? 6 : 4;
+          for (let k = 0; k < arms; k++) {
+            const ang = e.spiralAng + (k / arms) * Math.PI * 2;
+            enemyBullets.push({
+              x: e.x + Math.cos(ang) * 56, y: e.y + Math.sin(ang) * 56,
+              vx: Math.cos(ang) * (p2 ? 380 : 330), vy: Math.sin(ang) * (p2 ? 380 : 330),
+              r: 10, color: k % 2 === 0 ? "#f2be49" : "#ff3138", puddle: false, life: 2.3,
+            });
+          }
+        }
+        if (e.stateTimer <= 0) { e.state = "stalk"; e.stateTimer = p2 ? 1.15 : 1.55; }
+      } else if (e.state === "quake") {
+        e.shotTick -= dt;
+        if (e.shotTick <= 0) {
+          e.shotTick = 0.52;
+          stampScorch(e.x, e.y, 130);
+          shockwaves.push({ x: e.x, y: e.y, r: 26, maxR: 255, color: "#ffd25a", life: 0.44, maxLife: 0.44 });
+          addShake(0.42, 0, 0);
+          Audio.playElementWeapon("earth");
+          if (dist(player.x, player.y, e.x, e.y) < 175) hurtPlayer(1);
+        }
+        if (e.stateTimer <= 0) { e.state = "stalk"; e.stateTimer = p2 ? 1.05 : 1.45; }
+      } else if (e.state === "summon") {
+        if (e.stateTimer <= 0) { e.state = "stalk"; e.stateTimer = p2 ? 1.15 : 1.5; }
+      }
+      return;
+    }
+
+    // —— 一章 Boss：黑山羊 · 部门总监（扇形骨刺 / 红线冲锋 / 招羊） ——
     if (e.state === "stalk") {
       e.facing = Math.atan2(ny, nx);
       e.vx = nx * e.speed * (p2 ? 1.38 : 1.0);
@@ -4649,6 +4849,31 @@
       ctx.fillStyle = "#e62a2e";
       ctx.fillRect(-2, 1, 4, 7);
       ctx.fillRect(-4, 3, 8, 3);
+      ctx.restore();
+    }
+
+    // 黑市黄金秘匣渲染（Boss 掉落）
+    for (let i = 0; i < chests.length; i++) {
+      const ch = chests[i];
+      if (ch.x + 36 < viewL || ch.x - 36 > viewR || ch.y + 36 < viewT || ch.y - 36 > viewB) continue;
+      const pulse = 1 + Math.sin(ch.bob) * 0.14;
+      ctx.save();
+      ctx.translate(ch.x, ch.y + Math.sin(ch.bob * 0.8) * 3);
+      ctx.strokeStyle = "rgba(255, 210, 90, 0.85)";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(0, 0, 26 * pulse, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = "rgba(255, 210, 90, 0.2)";
+      ctx.fill();
+      ctx.fillStyle = "#591014";
+      ctx.strokeStyle = "#ffd25a";
+      ctx.lineWidth = 2.6;
+      ctx.fillRect(-15, -11, 30, 22);
+      ctx.strokeRect(-15, -11, 30, 22);
+      ctx.fillStyle = "#ffd25a";
+      ctx.fillRect(-15, -2, 30, 4);
+      ctx.fillRect(-4, -5, 8, 10);
       ctx.restore();
     }
 
@@ -5726,11 +5951,15 @@
       ctx.arc(6, 4, 2.6, 0, Math.PI * 2);
       ctx.fill();
     } else if (e.type === "boss") {
-      // Boss · 黑山羊“部门总监”
-      if (e.phase2) {
+      const bKind = e.bossKind || "director";
+      if (e.phase2 || bKind === "hydra") {
         ctx.save();
-        ctx.rotate(-elapsed * 1.4);
-        ctx.strokeStyle = `rgba(255,49,56,${0.65 + Math.sin(elapsed * 16) * 0.25})`;
+        ctx.rotate(-elapsed * (bKind === "hydra" ? 1.1 : 1.4));
+        ctx.strokeStyle = bKind === "matriarch"
+          ? `rgba(224,72,255,${0.65 + Math.sin(elapsed * 14) * 0.25})`
+          : bKind === "hydra"
+          ? `rgba(242,190,73,${0.62 + Math.sin(elapsed * 12) * 0.22})`
+          : `rgba(255,49,56,${0.65 + Math.sin(elapsed * 16) * 0.25})`;
         ctx.lineWidth = 5;
         ctx.setLineDash([18, 10]);
         ctx.beginPath();
@@ -5740,108 +5969,200 @@
       }
       ctx.rotate(e.facing);
 
-      // 背后翻飞的黑披风
-      const cape = Math.sin(elapsed * 6) * 6;
-      ctx.fillStyle = flash ? "#fff" : "#0f0a0a";
-      ctx.beginPath();
-      ctx.moveTo(-16, -46);
-      ctx.quadraticCurveTo(-68, -38 + cape, -72, 0);
-      ctx.quadraticCurveTo(-68, 38 - cape, -16, 46);
-      ctx.closePath();
-      ctx.fill();
-
-      // 宽阔条纹西装双肩
-      ctx.fillStyle = flash ? "#fff" : e.phase2 ? "#2d0c0e" : "#1d1817";
-      ctx.strokeStyle = e.phase2 ? "#ff3138" : "#f2be49";
-      ctx.lineWidth = 4;
-      ctx.beginPath();
-      ctx.ellipse(-2, 0, e.r * 0.94, e.r * 1.12, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-
-      // 西装细竖纹与金袖扣
-      if (!flash) {
-        ctx.strokeStyle = "rgba(242, 190, 73, 0.18)";
-        ctx.lineWidth = 2;
-        for (let k = -36; k <= 36; k += 12) {
-          ctx.beginPath();
-          ctx.moveTo(-34, k);
-          ctx.lineTo(22, k);
-          ctx.stroke();
-        }
-        ctx.fillStyle = "#f2be49";
-        ctx.fillRect(14, -46, 6, 8);
-        ctx.fillRect(14, 38, 6, 8);
-      }
-
-      // 血色总监丝绸长领带
-      const bossTieWave = Math.sin(elapsed * 7) * 5;
-      ctx.fillStyle = "#d91c24";
-      ctx.strokeStyle = "#260405";
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(10, -10);
-      ctx.lineTo(48, bossTieWave);
-      ctx.lineTo(10, 10);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-
-      // 四根带骨节纹的巨型弯角
-      [-1, 1].forEach((side) => {
-        ctx.lineCap = "round";
-        ctx.strokeStyle = flash ? "#fff" : "#0b0706";
-        ctx.lineWidth = 15;
-        ctx.beginPath();
-        ctx.moveTo(12, side * 24);
-        ctx.quadraticCurveTo(50, side * 74, -18, side * 80);
-        ctx.stroke();
-        ctx.strokeStyle = flash ? "#fff" : "#e3d1a6";
-        ctx.lineWidth = 9.5;
-        ctx.beginPath();
-        ctx.moveTo(12, side * 24);
-        ctx.quadraticCurveTo(50, side * 74, -18, side * 80);
-        ctx.stroke();
-        // 副角
-        ctx.strokeStyle = flash ? "#fff" : "#8f7a56";
-        ctx.lineWidth = 7;
-        ctx.beginPath();
-        ctx.moveTo(-4, side * 34);
-        ctx.quadraticCurveTo(-24, side * 64, -48, side * 56);
-        ctx.stroke();
-      });
-
-      // 恶魔山羊头颅 + 胡须
-      ctx.fillStyle = flash ? "#fff" : "#120c0c";
-      ctx.strokeStyle = e.phase2 ? "#ff3138" : "#63513a";
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.ellipse(22, 0, 26, 22, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-
-      // 额头倒十字印记
-      if (!flash) {
-        ctx.strokeStyle = "#ff2b33";
+      if (bKind === "matriarch") {
+        // —— 二章 Boss：血雾羊后 · 行政总裁（紫绯长裙披风 + 皇冠 + 双盘长角） ——
+        const gown = Math.sin(elapsed * 6) * 7;
+        ctx.fillStyle = flash ? "#fff" : "#3a0e2c";
+        ctx.strokeStyle = "#e048ff";
         ctx.lineWidth = 3.5;
         ctx.beginPath();
-        ctx.moveTo(10, 0); ctx.lineTo(28, 0);
-        ctx.moveTo(22, -7); ctx.lineTo(22, 7);
+        ctx.moveTo(-12, -46);
+        ctx.quadraticCurveTo(-74, -44 + gown, -78, 0);
+        ctx.quadraticCurveTo(-74, 44 - gown, -12, 46);
+        ctx.closePath();
+        ctx.fill();
         ctx.stroke();
-      }
+        ctx.fillStyle = flash ? "#fff" : "#5e1538";
+        ctx.strokeStyle = e.phase2 ? "#82de48" : "#f2be49";
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.ellipse(-2, 0, e.r * 0.92, e.r * 1.06, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        [-1, 1].forEach((side) => {
+          ctx.lineCap = "round";
+          ctx.strokeStyle = flash ? "#fff" : "#1c0515";
+          ctx.lineWidth = 13;
+          ctx.beginPath();
+          ctx.moveTo(10, side * 20);
+          ctx.bezierCurveTo(44, side * 66, -12, side * 90, -34, side * 62);
+          ctx.stroke();
+          ctx.strokeStyle = flash ? "#fff" : "#d98cff";
+          ctx.lineWidth = 7.5;
+          ctx.beginPath();
+          ctx.moveTo(10, side * 20);
+          ctx.bezierCurveTo(44, side * 66, -12, side * 90, -34, side * 62);
+          ctx.stroke();
+        });
+        ctx.fillStyle = flash ? "#fff" : "#1d0919";
+        ctx.strokeStyle = "#e048ff";
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.ellipse(22, 0, 24, 21, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        // 金冠
+        ctx.fillStyle = "#f2be49";
+        ctx.beginPath();
+        ctx.moveTo(2, -14); ctx.lineTo(-10, -22); ctx.lineTo(-2, -6);
+        ctx.lineTo(-14, 0); ctx.lineTo(-2, 6); ctx.lineTo(-10, 22); ctx.lineTo(2, 14);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = "#82de48";
+        ctx.fillRect(28, -13, 9, 7);
+        ctx.fillRect(28, 6, 9, 7);
+      } else if (bKind === "hydra") {
+        // —— 三章 Boss：祭坛双头魔 · 董事长（巨型黑金长袍 + 左右双山羊魔头！） ——
+        const robe = Math.sin(elapsed * 5) * 8;
+        ctx.fillStyle = flash ? "#fff" : "#140b18";
+        ctx.strokeStyle = "#f2be49";
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(-18, -58);
+        ctx.quadraticCurveTo(-82, -52 + robe, -86, 0);
+        ctx.quadraticCurveTo(-82, 52 - robe, -18, 58);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = flash ? "#fff" : "#24101f";
+        ctx.strokeStyle = e.phase2 ? "#ff3138" : "#f2be49";
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.ellipse(-4, 0, e.r * 0.9, e.r * 1.18, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        // 胸前巨型金印
+        ctx.strokeStyle = "rgba(242, 190, 73, 0.7)";
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(4, 0, 22, 0, Math.PI * 2);
+        ctx.stroke();
+        // 左右双山羊头
+        [-24, 24].forEach((hy) => {
+          ctx.strokeStyle = flash ? "#fff" : "#e3d1a6";
+          ctx.lineWidth = 7;
+          ctx.lineCap = "round";
+          ctx.beginPath();
+          ctx.moveTo(22, hy - 10); ctx.quadraticCurveTo(42, hy - 34, 8, hy - 36);
+          ctx.moveTo(22, hy + 10); ctx.quadraticCurveTo(42, hy + 34, 8, hy + 36);
+          ctx.stroke();
+          ctx.fillStyle = flash ? "#fff" : "#140a0e";
+          ctx.strokeStyle = "#f2be49";
+          ctx.lineWidth = 2.8;
+          ctx.beginPath();
+          ctx.ellipse(26, hy, 22, 17, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = e.phase2 ? "#fff3c2" : "#ff3138";
+          ctx.fillRect(32, hy - 9, 8, 6);
+          ctx.fillRect(32, hy + 3, 8, 6);
+        });
+      } else {
+        // —— 一章 Boss：黑山羊 · 部门总监 ——
+        const cape = Math.sin(elapsed * 6) * 6;
+        ctx.fillStyle = flash ? "#fff" : "#0f0a0a";
+        ctx.beginPath();
+        ctx.moveTo(-16, -46);
+        ctx.quadraticCurveTo(-68, -38 + cape, -72, 0);
+        ctx.quadraticCurveTo(-68, 38 - cape, -16, 46);
+        ctx.closePath();
+        ctx.fill();
 
-      // 发光赤红横羊瞳（轻量光晕替代高开销 shadowBlur）
-      ctx.fillStyle = "rgba(255, 43, 51, 0.35)";
-      ctx.beginPath();
-      ctx.arc(33, -10.5, 11, 0, Math.PI * 2);
-      ctx.arc(33, 10.5, 11, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = e.phase2 ? "#fff3c2" : "#ff2b33";
-      ctx.fillRect(28, -15, 10, 9);
-      ctx.fillRect(28, 6, 10, 9);
-      ctx.fillStyle = "#1a0303";
-      ctx.fillRect(29, -11.5, 8, 2.5);
-      ctx.fillRect(29, 9.5, 8, 2.5);
+        ctx.fillStyle = flash ? "#fff" : e.phase2 ? "#2d0c0e" : "#1d1817";
+        ctx.strokeStyle = e.phase2 ? "#ff3138" : "#f2be49";
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.ellipse(-2, 0, e.r * 0.94, e.r * 1.12, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        if (!flash) {
+          ctx.strokeStyle = "rgba(242, 190, 73, 0.18)";
+          ctx.lineWidth = 2;
+          for (let k = -36; k <= 36; k += 12) {
+            ctx.beginPath();
+            ctx.moveTo(-34, k);
+            ctx.lineTo(22, k);
+            ctx.stroke();
+          }
+          ctx.fillStyle = "#f2be49";
+          ctx.fillRect(14, -46, 6, 8);
+          ctx.fillRect(14, 38, 6, 8);
+        }
+
+        const bossTieWave = Math.sin(elapsed * 7) * 5;
+        ctx.fillStyle = "#d91c24";
+        ctx.strokeStyle = "#260405";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(10, -10);
+        ctx.lineTo(48, bossTieWave);
+        ctx.lineTo(10, 10);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        [-1, 1].forEach((side) => {
+          ctx.lineCap = "round";
+          ctx.strokeStyle = flash ? "#fff" : "#0b0706";
+          ctx.lineWidth = 15;
+          ctx.beginPath();
+          ctx.moveTo(12, side * 24);
+          ctx.quadraticCurveTo(50, side * 74, -18, side * 80);
+          ctx.stroke();
+          ctx.strokeStyle = flash ? "#fff" : "#e3d1a6";
+          ctx.lineWidth = 9.5;
+          ctx.beginPath();
+          ctx.moveTo(12, side * 24);
+          ctx.quadraticCurveTo(50, side * 74, -18, side * 80);
+          ctx.stroke();
+          ctx.strokeStyle = flash ? "#fff" : "#8f7a56";
+          ctx.lineWidth = 7;
+          ctx.beginPath();
+          ctx.moveTo(-4, side * 34);
+          ctx.quadraticCurveTo(-24, side * 64, -48, side * 56);
+          ctx.stroke();
+        });
+
+        ctx.fillStyle = flash ? "#fff" : "#120c0c";
+        ctx.strokeStyle = e.phase2 ? "#ff3138" : "#63513a";
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.ellipse(22, 0, 26, 22, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        if (!flash) {
+          ctx.strokeStyle = "#ff2b33";
+          ctx.lineWidth = 3.5;
+          ctx.beginPath();
+          ctx.moveTo(10, 0); ctx.lineTo(28, 0);
+          ctx.moveTo(22, -7); ctx.lineTo(22, 7);
+          ctx.stroke();
+        }
+
+        ctx.fillStyle = "rgba(255, 43, 51, 0.35)";
+        ctx.beginPath();
+        ctx.arc(33, -10.5, 11, 0, Math.PI * 2);
+        ctx.arc(33, 10.5, 11, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = e.phase2 ? "#fff3c2" : "#ff2b33";
+        ctx.fillRect(28, -15, 10, 9);
+        ctx.fillRect(28, 6, 10, 9);
+        ctx.fillStyle = "#1a0303";
+        ctx.fillRect(29, -11.5, 8, 2.5);
+        ctx.fillRect(29, 9.5, 8, 2.5);
+      }
     }
 
     ctx.restore();
@@ -6385,7 +6706,7 @@
       const modeName = (MODES[selectedMode] || MODES.campaign).name;
       const roleName = (ROLES[selectedRole] || ROLES.clerk).name;
       const grade = ui.endGrade ? ui.endGrade.textContent : "B";
-      const txt = `【血角考勤 v1.0】评级 ${grade}｜${modeName} · ${roleName}｜抵达第 ${wave} 关 · 击杀 ${totalKills} · 最高连杀 ${maxCombo}！`;
+      const txt = `【血角考勤 v1.1】评级 ${grade}｜${modeName} · ${roleName}｜抵达第 ${wave} 关 · 击杀 ${totalKills} · 最高连杀 ${maxCombo}！`;
       const done = () => {
         ui.btnShareScore.textContent = "已复制战绩！";
         setTimeout(() => { if (ui.btnShareScore) ui.btnShareScore.textContent = "复制战绩"; }, 1800);
