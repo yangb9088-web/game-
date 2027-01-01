@@ -141,6 +141,8 @@
     bgmState: document.getElementById("bgm-state"),
     btnDmgNumToggle: document.getElementById("btn-dmgnum-toggle"),
     dmgNumState: document.getElementById("dmgnum-state"),
+    btnZoomToggle: document.getElementById("btn-zoom-toggle"),
+    zoomState: document.getElementById("zoom-state"),
     btnPauseRestart: document.getElementById("btn-pause-restart"),
     btnPauseMenu: document.getElementById("btn-pause-menu"),
     btnRestart: document.getElementById("btn-restart"),
@@ -1044,7 +1046,30 @@
   // ====== 游戏全局状态 ======
   let vw = window.innerWidth;
   let vh = window.innerHeight;
-  let dpr = Math.min(window.devicePixelRatio || 1, 2);
+  let dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+  const ZOOM_KEY = "cult_sheep_overtime_zoom_v1";
+  let zoomPref = "auto"; // auto | near | close | wide
+  try {
+    const zSaved = localStorage.getItem(ZOOM_KEY);
+    if (["auto", "near", "close", "wide"].includes(zSaved)) zoomPref = zSaved;
+  } catch (_) {}
+  let camZoom = 1.0;
+
+  function computeCamZoom() {
+    if (zoomPref === "wide") return 1.0;
+    if (zoomPref === "near") return 1.35;
+    if (zoomPref === "close") return 1.6;
+    // auto：桌面保持 1.0；手机横屏/矮屏自动放大到接近电脑版的物体占比，告别“远处小人”！
+    if (touchMode) return clamp(580 / Math.max(300, vh), 1.32, 1.52);
+    if (vh <= 520) return clamp(560 / Math.max(300, vh), 1.22, 1.44);
+    return 1.0;
+  }
+
+  function syncZoomUI() {
+    camZoom = computeCamZoom();
+    const labelMap = { auto: "自动", near: "放大", close: "超近", wide: "远景" };
+    if (ui.zoomState) ui.zoomState.textContent = labelMap[zoomPref] || "自动";
+  }
 
   const keys = new Set();
   const mouse = { x: vw / 2, y: vh / 2, down: false, rightDown: false };
@@ -1059,6 +1084,7 @@
     if (touchMode) return;
     touchMode = true;
     document.body.classList.add("touch-mode");
+    camZoom = computeCamZoom();
     if (!autoFire) {
       autoFire = true;
       ui.autoFireState.textContent = "开";
@@ -1223,6 +1249,7 @@
     canvas.style.width = vw + "px";
     canvas.style.height = vh + "px";
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    camZoom = computeCamZoom();
     if (typeof syncOrientationLock === "function") syncOrientationLock();
   }
 
@@ -3171,25 +3198,27 @@
       }
     }
 
-    // 瞄准：手机手瞄右摇杆 > 手机自动锁敌 > 桌面鼠标瞄准
+    // 瞄准：手机手瞄右摇杆 > 手机自动锁敌 > 桌面鼠标瞄准（兼容 camZoom 动态缩放）
     lockedTarget = null;
-    let aimWorldX = cam.x - vw / 2 + mouse.x;
-    let aimWorldY = cam.y - vh / 2 + mouse.y;
+    const viewW = vw / camZoom;
+    const viewH = vh / camZoom;
+    let aimWorldX = cam.x + (mouse.x - vw / 2) / camZoom;
+    let aimWorldY = cam.y + (mouse.y - vh / 2) / camZoom;
     let lookAheadX = 0;
     let lookAheadY = 0;
 
     if (touchMode) {
       if (aimStick.active && Math.hypot(aimStick.dx, aimStick.dy) > 0.14) {
         p.aimAngle = Math.atan2(aimStick.dy, aimStick.dx);
-        lookAheadX = aimStick.dx * 75;
-        lookAheadY = aimStick.dy * 60;
+        lookAheadX = aimStick.dx * 56;
+        lookAheadY = aimStick.dy * 42;
       } else {
         const target = findNearestEnemy(p.x, p.y);
         if (target) {
           lockedTarget = target;
           p.aimAngle = Math.atan2(target.y - p.y, target.x - p.x);
-          lookAheadX = clamp((target.x - p.x) * 0.12, -70, 70);
-          lookAheadY = clamp((target.y - p.y) * 0.12, -55, 55);
+          lookAheadX = clamp((target.x - p.x) * 0.12, -52, 52);
+          lookAheadY = clamp((target.y - p.y) * 0.12, -38, 38);
         } else if (Math.hypot(p.vx, p.vy) > 40) {
           p.aimAngle = Math.atan2(p.vy, p.vx);
         }
@@ -3200,8 +3229,8 @@
       lookAheadY = clamp((aimWorldY - p.y) * 0.16, -80, 80);
     }
 
-    const targetCamX = clamp(p.x + lookAheadX, Math.min(WORLD_W / 2, vw / 2), Math.max(WORLD_W / 2, WORLD_W - vw / 2));
-    const targetCamY = clamp(p.y + lookAheadY, Math.min(WORLD_H / 2, vh / 2), Math.max(WORLD_H / 2, WORLD_H - vh / 2));
+    const targetCamX = clamp(p.x + lookAheadX, Math.min(WORLD_W / 2, viewW / 2), Math.max(WORLD_W / 2, WORLD_W - viewW / 2));
+    const targetCamY = clamp(p.y + lookAheadY, Math.min(WORLD_H / 2, viewH / 2), Math.max(WORLD_H / 2, WORLD_H - viewH / 2));
     cam.x = lerp(cam.x, targetCamX, Math.min(1, dt * 9.5));
     cam.y = lerp(cam.y, targetCamY, Math.min(1, dt * 9.5));
 
@@ -4430,21 +4459,24 @@
     const shakeMag = shakeTrauma * shakeTrauma * 9.5;
     const sx = (Math.random() * 2 - 1) * shakeMag + shakeDirX;
     const sy = (Math.random() * 2 - 1) * shakeMag + shakeDirY;
-    const camLeft = Math.floor(vw / 2 - cam.x + sx);
-    const camTop = Math.floor(vh / 2 - cam.y + sy);
+    const viewW = vw / camZoom;
+    const viewH = vh / camZoom;
+    const camLeft = Math.floor(viewW / 2 - cam.x + sx);
+    const camTop = Math.floor(viewH / 2 - cam.y + sy);
     const viewL = -camLeft - 64;
-    const viewR = viewL + vw + 128;
+    const viewR = viewL + viewW + 128;
     const viewT = -camTop - 64;
-    const viewB = viewT + vh + 128;
+    const viewB = viewT + viewH + 128;
 
     ctx.save();
+    ctx.scale(camZoom, camZoom);
     ctx.translate(camLeft, camTop);
 
     // 1) 裁切绘制可视区底图（避免每帧绘制整张 2600×1900 大画布！）
     const gsX = Math.max(0, Math.floor(-camLeft));
     const gsY = Math.max(0, Math.floor(-camTop));
-    const gsW = Math.min(WORLD_W - gsX, Math.ceil(vw + 4));
-    const gsH = Math.min(WORLD_H - gsY, Math.ceil(vh + 4));
+    const gsW = Math.min(WORLD_W - gsX, Math.ceil(viewW + 4));
+    const gsH = Math.min(WORLD_H - gsY, Math.ceil(viewH + 4));
     if (gsW > 0 && gsH > 0) {
       ctx.drawImage(groundCanvas, gsX, gsY, gsW, gsH, gsX, gsY, gsW, gsH);
     }
@@ -5984,20 +6016,6 @@
     ctx.arc(0, 0, 2.2, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
-
-    // 三章节视觉主题氛围叠色（纯 fillRect，零渐变开销、丝滑 60fps！）
-    if (endlessMode && wave >= 4) {
-      ctx.fillStyle = `rgba(92, 10, 22, ${0.1 + Math.sin(elapsed * 1.4) * 0.03})`;
-      ctx.fillRect(0, 0, vw, vh);
-    } else if (!endlessMode && wave >= 21) {
-      // 三章·祭坛：黑曜紫红邪典压迫氛围
-      ctx.fillStyle = `rgba(42, 8, 52, ${0.18 + Math.sin(elapsed * 1.8) * 0.04})`;
-      ctx.fillRect(0, 0, vw, vh);
-    } else if (!endlessMode && wave >= 11) {
-      // 二章·血楼：暗绯血雾染顶
-      ctx.fillStyle = `rgba(110, 12, 16, ${0.13 + Math.sin(elapsed * 1.5) * 0.03})`;
-      ctx.fillRect(0, 0, vw, vh);
-    }
   }
 
   // ====== 屏幕边缘精英/补给指示箭头 & 战术小地图 ======
@@ -6014,8 +6032,8 @@
       targets.push({ x: sp.x, y: sp.y, color: "#82de48", size: 9 });
     }
     for (const t of targets) {
-      const sx = t.x - (cam.x - vw / 2);
-      const sy = t.y - (cam.y - vh / 2);
+      const sx = (t.x - cam.x) * camZoom + vw / 2;
+      const sy = (t.y - cam.y) * camZoom + vh / 2;
       if (sx > 20 && sx < vw - 20 && sy > 20 && sy < vh - 20) continue;
       const ang = Math.atan2(sy - vh / 2, sx - vw / 2);
       const ex = clamp(sx, margin, vw - margin);
@@ -6353,6 +6371,15 @@
       if (ui.dmgNumState) ui.dmgNumState.textContent = showDamageNums ? "开" : "关";
     });
   }
+  if (ui.btnZoomToggle) {
+    ui.btnZoomToggle.addEventListener("click", () => {
+      const order = ["auto", "near", "close", "wide"];
+      zoomPref = order[(order.indexOf(zoomPref) + 1) % order.length];
+      try { localStorage.setItem(ZOOM_KEY, zoomPref); } catch (_) {}
+      syncZoomUI();
+    });
+  }
+  syncZoomUI();
   if (ui.btnShareScore) {
     ui.btnShareScore.addEventListener("click", () => {
       const modeName = (MODES[selectedMode] || MODES.campaign).name;
