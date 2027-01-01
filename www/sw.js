@@ -1,5 +1,5 @@
 /* 血角考勤 · 离线缓存 Service Worker（PWA App 化支持） */
-const CACHE_NAME = "cult-sheep-overtime-v3";
+const CACHE_NAME = "cult-sheep-overtime-v4";
 const PRECACHE_URLS = [
   "./",
   "./index.html",
